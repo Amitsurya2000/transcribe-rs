@@ -23,6 +23,7 @@ pub enum Quantization {
 pub mod canary;
 pub mod cohere;
 pub mod gigaam;
+pub mod indic_conformer;
 pub mod moonshine;
 pub mod nemotron;
 pub mod parakeet;
