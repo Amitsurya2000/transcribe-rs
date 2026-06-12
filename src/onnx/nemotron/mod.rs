@@ -7,7 +7,7 @@
 //! Files in model dir: encoder.onnx(+.data), decoder.onnx(+.data),
 //! joint.onnx(+.data), vocab.txt (13088 tokens, blank=13087).
 
-use ndarray::{Array1, Array2, Array3, Array4, ArrayD, Axis, IxDyn};
+use ndarray::{Array1, Array2, Array3, Array4, ArrayD};
 use ort::inputs;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -45,18 +45,18 @@ const VOCAB_SIZE: usize = 13088;
 const BLANK_ID: i64 = 13087;
 const MAX_SYMBOLS_PER_STEP: usize = 10;
 
-/// Default language id (vocab id of <hi-IN>). Configurable per call.
-pub const LANG_HI_IN: i64 = 3247;
-pub const LANG_EN_US: i64 = 2947;
+/// lang_id = 0 is multilingual auto-detect (the model emits the detected
+/// language tag itself). This covers all 40 locales including Hindi.
+pub const LANG_AUTO: i64 = 0;
 
 #[derive(Debug, Clone)]
 pub struct NemotronParams {
-    /// Language id fed to the encoder (vocab id of the <lang> tag).
+    /// Language id fed to the encoder. 0 = auto-detect (recommended).
     pub lang_id: i64,
 }
 impl Default for NemotronParams {
     fn default() -> Self {
-        Self { lang_id: LANG_EN_US }
+        Self { lang_id: LANG_AUTO }
     }
 }
 
@@ -101,7 +101,7 @@ impl NemotronModel {
             vocab,
             mel_banks,
             window,
-            lang_id: LANG_EN_US,
+            lang_id: LANG_AUTO,
         })
     }
 
@@ -302,7 +302,7 @@ impl NemotronModel {
         let mut h = Array3::<f32>::zeros((DEC_LAYERS, 1, DEC_HIDDEN));
         let mut c = Array3::<f32>::zeros((DEC_LAYERS, 1, DEC_HIDDEN));
         // initial decoder output for blank
-        let (mut dec_out, mut hn, mut cn) = self.run_decoder(BLANK_ID, &h, &c)?;
+        let (mut dec_out, hn, cn) = self.run_decoder(BLANK_ID, &h, &c)?;
         h = hn;
         c = cn;
 
@@ -408,17 +408,24 @@ impl NemotronModel {
         let mut s = String::new();
         for &id in ids {
             let idx = id as usize;
-            if idx < self.vocab.len() {
-                let tok = &self.vocab[idx];
-                if let Some(rest) = tok.strip_prefix('\u{2581}') {
-                    s.push(' ');
-                    s.push_str(rest);
-                } else {
-                    s.push_str(tok);
-                }
+            if idx >= self.vocab.len() {
+                continue;
+            }
+            let tok = &self.vocab[idx];
+            // skip special tokens like <en-US>, <hi-IN>, <unk>, <blank>
+            if tok.starts_with('<') && tok.ends_with('>') {
+                continue;
+            }
+            if let Some(rest) = tok.strip_prefix('\u{2581}') {
+                s.push(' ');
+                s.push_str(rest);
+            } else {
+                s.push_str(tok);
             }
         }
-        s.trim().to_string()
+        // collapse repeated spaces left by removed tags
+        let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed.trim().to_string()
     }
 }
 
